@@ -450,11 +450,15 @@ async def get_weather(
                 "forecast": forecast
             }
 
-        except HTTPException:
+    except HTTPException:
         raise
 
     except httpx.HTTPError as e:
-        print("WEATHER API CONNECTION ERROR:", repr(e), flush=True)
+        print(
+            "WEATHER API CONNECTION ERROR:",
+            repr(e),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=503,
@@ -462,7 +466,11 @@ async def get_weather(
         )
 
     except Exception as e:
-        print("WEATHER API ERROR:", repr(e), flush=True)
+        print(
+            "WEATHER API ERROR:",
+            repr(e),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=500,
@@ -555,7 +563,11 @@ def dashboard_summary():
 
     except Exception as e:
 
-        print("DASHBOARD SUMMARY DATABASE ERROR:", repr(e), flush=True)
+        print(
+            "DASHBOARD SUMMARY DATABASE ERROR:",
+            repr(e),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=503,
@@ -626,7 +638,11 @@ def recent_predictions(
 
     except Exception as e:
 
-        print("RECENT PREDICTIONS DATABASE ERROR:", repr(e), flush=True)
+        print(
+            "RECENT PREDICTIONS DATABASE ERROR:",
+            repr(e),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=503,
