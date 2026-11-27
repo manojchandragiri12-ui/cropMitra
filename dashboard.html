@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>CropMitra - Dashboard</title>
+
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/script.js" defer></script>
+</head>
+
+<body>
+
+    <!-- NAVBAR -->
+
+    <nav>
+        <div class="nav-inner">
+
+            <a href="/" class="logo">Crop<span>Mitra</span></a>
+
+            <div class="nav-links">
+                <a href="/">Home</a>
+                <a href="/prediction">Prediction Center</a>
+                <a href="/dashboard" class="active">Dashboard</a>
+            </div>
+
+        </div>
+    </nav>
+
+
+    <!-- DASHBOARD -->
+
+    <section id="dashboard">
+
+        <div class="container">
+
+            <div class="section-title">
+
+                <h2>CropMitra Dashboard</h2>
+
+                <p>
+                    View your crop predictions, soil statistics,
+                    crop distribution and recent activity.
+                </p>
+
+            </div>
+
+
+            <!-- DASHBOARD TOPBAR -->
+
+            <div class="dashboard-topbar">
+
+                <div>
+                    <h3>Dashboard Overview</h3>
+                    <p id="connectionStatus">Checking database connection...</p>
+                </div>
+
+                <button type="button" id="refreshBtn" class="predict-btn">
+                    Refresh Dashboard
+                </button>
+
+            </div>
+
+
+            <!-- OVERVIEW CARDS -->
+
+            <div class="dashboard-stats-grid">
+
+                <div class="dashboard-stat-card">
+                    <p>Total Predictions</p>
+                    <h2 id="totalPredictions">--</h2>
+                    <span>Crop recommendations made</span>
+                </div>
+
+                <div class="dashboard-stat-card">
+                    <p>Most Recommended Crop</p>
+                    <h2 id="mostRecommendedCrop">--</h2>
+                    <span>Based on prediction history</span>
+                </div>
+
+                <div class="dashboard-stat-card">
+                    <p>Different Crops</p>
+                    <h2 id="differentCrops">--</h2>
+                    <span>Unique recommended crops</span>
+                </div>
+
+            </div>
+
+
+            <!-- SOIL AND ENVIRONMENTAL ANALYSIS -->
+
+            <div class="dashboard-panel">
+
+                <div class="dashboard-panel-heading">
+                    <h3>Soil & Environmental Analysis</h3>
+                    <p>Average values from saved crop predictions</p>
+                </div>
+
+                <div class="dashboard-soil-grid">
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Nitrogen</p>
+                        <h3 id="avgNitrogen">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Phosphorus</p>
+                        <h3 id="avgPhosphorus">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Potassium</p>
+                        <h3 id="avgPotassium">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Soil pH</p>
+                        <h3 id="avgPH">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Temperature</p>
+                        <h3 id="avgTemperature">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Humidity</p>
+                        <h3 id="avgHumidity">--</h3>
+                    </div>
+
+                    <div class="dashboard-soil-card">
+                        <p>Average Rainfall</p>
+                        <h3 id="avgRainfall">--</h3>
+                    </div>
+
+                </div>
+
+                <p class="input-note">
+                    These averages are calculated from the soil and
+                    environmental values submitted during crop predictions.
+                    They represent your saved prediction data, not a live
+                    measurement of your farm soil.
+                </p>
+
+            </div>
+
+
+            <!-- CROP DISTRIBUTION -->
+
+            <div class="dashboard-panel">
+
+                <div class="dashboard-panel-heading">
+                    <h3>Crop Recommendation Distribution</h3>
+                    <p>Number of times each crop was recommended</p>
+                </div>
+
+                <div class="dashboard-chart-summary">
+                    <span>Total recommendations</span>
+                    <strong id="chartTotal">0</strong>
+                </div>
+
+                <div id="cropChart" class="dashboard-chart">
+
+                    <p class="dashboard-empty">
+                        Crop distribution will appear here after predictions.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- RECENT PREDICTION HISTORY -->
+
+            <div class="dashboard-panel">
+
+                <div class="dashboard-panel-heading">
+                    <h3>Recent Prediction Activity</h3>
+                    <p>Latest crop recommendations stored in the database</p>
+                </div>
+
+                <div class="dashboard-table-info">
+                    <span>Recent records</span>
+                    <strong id="recordCount">0</strong>
+                </div>
+
+                <div class="dashboard-table-wrapper">
+
+                    <table class="dashboard-table">
+
+                        <thead>
+                            <tr>
+                                <th>Crop</th>
+                                <th>Nitrogen</th>
+                                <th>Phosphorus</th>
+                                <th>Potassium</th>
+                                <th>pH</th>
+                                <th>Temperature</th>
+                                <th>Humidity</th>
+                                <th>Rainfall</th>
+                                <th>Date</th>
+                            </tr>
+                        </thead>
+
+                        <tbody id="recentTableBody">
+
+                            <tr>
+                                <td colspan="9" class="dashboard-empty">
+                                    Loading prediction history...
+                                </td>
+                            </tr>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- FOOTER -->
+
+    <footer>
+
+        <div class="container">
+
+            <h3>CropMitra</h3>
+
+            <p>Smart Farming Through Machine Learning</p>
+
+            <p>© 2026 CropMitra. All Rights Reserved.</p>
+
+        </div>
+
+    </footer>
+
+</body>
+
+</html>

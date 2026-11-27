@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>CropMitra - Prediction Center</title>
+
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/script.js" defer></script>
+</head>
+
+<body>
+
+    <!-- NAVBAR -->
+
+    <nav>
+        <div class="nav-inner">
+
+            <a href="/" class="logo">Crop<span>Mitra</span></a>
+
+            <div class="nav-links">
+                <a href="/">Home</a>
+                <a href="/prediction" class="active">Prediction Center</a>
+                <a href="/dashboard">Dashboard</a>
+            </div>
+
+        </div>
+    </nav>
+
+
+    <!-- CROP PREDICTION -->
+
+    <section id="predict">
+
+        <div class="container">
+
+            <div class="section-title">
+                <h2>Crop Prediction</h2>
+                <p>Enter soil and environmental details to get the best crop recommendation.</p>
+            </div>
+
+            <div class="prediction-container">
+
+                <h3 class="form-heading">Soil Nutrients</h3>
+
+                <div class="input-grid">
+
+                    <div class="input-group">
+                        <label for="N">Nitrogen (N)</label>
+                        <input type="number" id="N" min="0" max="140" step="any"
+                            placeholder="Enter Nitrogen value in kg/hectare" required>
+                        <span class="input-note">Dataset range: 0–140 kg/hectare</span>
+                    </div>
+
+                    <div class="input-group">
+                        <label for="P">Phosphorus (P)</label>
+                        <input type="number" id="P" min="5" max="145" step="any"
+                            placeholder="Enter Phosphorus value in kg/hectare" required>
+                        <span class="input-note">Dataset range: 5–145 kg/hectare</span>
+                    </div>
+
+                    <div class="input-group">
+                        <label for="K">Potassium (K)</label>
+                        <input type="number" id="K" min="5" max="205" step="any"
+                            placeholder="Enter Potassium value in kg/hectare" required>
+                        <span class="input-note">Dataset range: 5–205 kg/hectare</span>
+                    </div>
+
+                    <div class="input-group">
+                        <label for="ph">Soil pH</label>
+                        <input type="number" id="ph" min="3.504752" max="9.935091" step="any"
+                            placeholder="Enter soil pH value" required>
+                        <span class="input-note">Dataset range: 3.50–9.94</span>
+                    </div>
+
+                </div>
+
+
+                <h3 class="form-heading spaced">Environmental Conditions</h3>
+
+                <div class="input-grid">
+
+                    <div class="input-group">
+                        <label for="temperature">Temperature (°C)</label>
+                        <input type="number" id="temperature" min="8.825675" max="43.675493" step="any"
+                            placeholder="Enter temperature in °C" required>
+                        <span class="input-note">Dataset range: 8.83–43.68 °C</span>
+                    </div>
+
+                    <div class="input-group">
+                        <label for="humidity">Humidity (%)</label>
+                        <input type="number" id="humidity" min="14.258040" max="99.981876" step="any"
+                            placeholder="Enter humidity percentage" required>
+                        <span class="input-note">Dataset range: 14.26–99.98%</span>
+                    </div>
+
+                    <div class="input-group">
+                        <label for="rainfall">Rainfall (mm)</label>
+                        <input type="number" id="rainfall" min="20.211267" max="298.560117" step="any"
+                            placeholder="Enter rainfall in mm" required>
+                        <span class="input-note">Dataset range: 20.21–298.56 mm</span>
+                    </div>
+
+                </div>
+
+
+                <div class="button-group">
+
+                    <button class="predict-btn" onclick="predictCrop()">Predict Crop</button>
+
+                    <button class="sample-btn" onclick="sampleValues()">Try Sample Values</button>
+
+                    <button class="clear-btn" onclick="clearForm()">Clear All</button>
+
+                </div>
+
+
+                <div class="result-box" id="result">
+
+                    <h3 id="result-title">Your Recommended Crop</h3>
+
+                    <div class="crop-name" id="crop-name"></div>
+
+                    <p id="result-message">
+                        Recommended crop based on your input parameters.
+                    </p>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- WEATHER SECTION -->
+
+    <section class="weather-section" id="weather">
+
+        <div class="container">
+
+            <div class="section-title">
+                <h2>Live Weather Information</h2>
+                <p>Check current weather conditions and the 7-day forecast.</p>
+            </div>
+
+            <div class="weather-search">
+
+                <input type="text" id="city"
+                    placeholder="Enter city name (e.g., Hyderabad)">
+
+                <button onclick="getWeather()">Get Live Weather</button>
+
+            </div>
+
+            <p class="weather-message" id="weather-message"></p>
+
+            <div class="weather-result" id="weather-result">
+
+                <h3 id="weather-city"></h3>
+
+                <div class="weather-cards">
+
+                    <div class="weather-card">
+                        <p>Temperature</p>
+                        <h4><span id="weather-temp"></span> °C</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Humidity</p>
+                        <h4><span id="weather-humidity"></span> %</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Precipitation</p>
+                        <h4><span id="weather-rain"></span> mm</h4>
+                    </div>
+
+                </div>
+
+                <h3>7-Day Weather Forecast</h3>
+
+                <div class="forecast-list" id="forecast-list"></div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- WATER REQUIREMENTS -->
+
+    <section id="water-requirements">
+
+        <div class="container">
+
+            <div class="section-title">
+
+                <h2>Daily Farm Water Requirement</h2>
+
+                <p>
+                    Estimate how much additional irrigation water your crop
+                    may need today using crop growth stage and local weather.
+                </p>
+
+            </div>
+
+            <div class="prediction-container">
+
+                <h3 class="form-heading">Enter Your Farm Details</h3>
+
+                <div class="input-grid">
+
+                    <div class="input-group">
+
+                        <label for="water-crop">Select Crop</label>
+
+                        <select id="water-crop">
+                            <option value="">Select your crop</option>
+                            <option value="rice">Rice</option>
+                            <option value="maize">Maize</option>
+                            <option value="cotton">Cotton</option>
+                            <option value="wheat">Wheat</option>
+                            <option value="chickpea">Chickpea</option>
+                            <option value="kidneybeans">Kidney Beans</option>
+                            <option value="blackgram">Black Gram</option>
+                            <option value="lentil">Lentil</option>
+                            <option value="mothbeans">Moth Beans</option>
+                            <option value="mungbean">Mung Bean</option>
+                            <option value="pigeonpeas">Pigeon Peas</option>
+                            <option value="jute">Jute</option>
+                            <option value="muskmelon">Muskmelon</option>
+                            <option value="watermelon">Watermelon</option>
+                            <option value="apple">Apple</option>
+                            <option value="banana">Banana</option>
+                            <option value="coconut">Coconut</option>
+                            <option value="coffee">Coffee</option>
+                            <option value="grapes">Grapes</option>
+                            <option value="mango">Mango</option>
+                            <option value="orange">Orange</option>
+                            <option value="papaya">Papaya</option>
+                            <option value="pomegranate">Pomegranate</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="input-group">
+
+                        <label for="growth-stage">Crop Growth Stage</label>
+
+                        <select id="growth-stage">
+                            <option value="">Select growth stage</option>
+                            <option value="initial">Initial Stage</option>
+                            <option value="development">Development Stage</option>
+                            <option value="mid">Mid-season Stage</option>
+                            <option value="late">Late-season Stage</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="input-group">
+
+                        <label for="farm-area">Farm Area</label>
+
+                        <input type="number" id="farm-area" min="0.01" step="any" value="1"
+                            placeholder="Enter your farm area">
+
+                        <span class="input-note">Enter the total cultivated area.</span>
+
+                    </div>
+
+
+                    <div class="input-group">
+
+                        <label for="area-unit">Area Unit</label>
+
+                        <select id="area-unit">
+                            <option value="acre">Acres</option>
+                            <option value="hectare">Hectares</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="input-group">
+
+                        <label for="irrigation-method">Irrigation Method</label>
+
+                        <select id="irrigation-method">
+                            <option value="drip">Drip Irrigation</option>
+                            <option value="sprinkler">Sprinkler Irrigation</option>
+                            <option value="surface">Surface Irrigation</option>
+                        </select>
+
+                    </div>
+
+                </div>
+
+
+                <h3 class="form-heading spaced">Today's Water Requirement</h3>
+
+                <div class="weather-cards">
+
+                    <div class="weather-card">
+                        <p>Reference Evapotranspiration (ET₀)</p>
+                        <h4><span id="daily-et0">--</span> mm</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Crop Water Requirement (ETc)</p>
+                        <h4><span id="daily-etc">--</span> mm/day</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Effective Rainfall</p>
+                        <h4><span id="daily-effective-rain">--</span> mm</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Additional Irrigation Requirement</p>
+                        <h4><span id="daily-irrigation-mm">--</span> mm/day</h4>
+                    </div>
+
+                    <div class="weather-card">
+                        <p>Estimated Water Required</p>
+                        <h4><span id="daily-water-litres">--</span> Litres/day</h4>
+                    </div>
+
+                </div>
+
+                <p id="water-advice-message" class="weather-message">
+                    Search for your city in the Weather section and select
+                    your crop and growth stage to calculate today's
+                    estimated water requirement.
+                </p>
+
+                <p class="input-note">
+                    Note: This is an indicative estimate based on reference
+                    evapotranspiration, crop coefficients, forecast rainfall
+                    and assumed irrigation efficiency. Actual irrigation
+                    requirements depend on soil moisture, crop variety,
+                    local climate and field conditions.
+                </p>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- FOOTER -->
+
+    <footer>
+        <div class="container">
+            <h3>CropMitra</h3>
+            <p>Smart Farming Through Machine Learning</p>
+            <p>© 2026 CropMitra. All Rights Reserved.</p>
+        </div>
+    </footer>
+
+</body>
+</html>

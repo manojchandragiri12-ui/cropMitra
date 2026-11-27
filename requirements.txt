@@ -4,3 +4,6 @@ pandas
 joblib
 httpx
 scikit-learn==1.9.0
+pymongo
+python-dotenv
+mysql-connector-python
