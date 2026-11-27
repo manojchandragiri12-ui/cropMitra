@@ -1,9 +1,10 @@
-
 import unicodedata
 import joblib
 import pandas as pd
 import httpx
 import mysql.connector
+import asyncio
+import time
 
 from pathlib import Path
 from datetime import datetime
@@ -73,6 +74,19 @@ def safe_average(value):
         return None
 
     return round(float(value), 2)
+
+
+# -----------------------------------------
+# WEATHER CACHE AND REQUEST CONTROL
+# -----------------------------------------
+
+WEATHER_CACHE = {}
+
+WEATHER_CACHE_DURATION = 900  # 15 minutes
+
+WEATHER_LOCKS = {}
+
+WEATHER_REQUEST_SEMAPHORE = asyncio.Semaphore(1)
 
 
 # -----------------------------------------
@@ -233,6 +247,47 @@ def predict_crop(data: CropInput):
 
 
 # -----------------------------------------
+# WEATHER REQUEST WITH RETRY
+# -----------------------------------------
+
+async def get_weather_response(client, url, params):
+
+    for attempt in range(3):
+
+        try:
+
+            response = await client.get(
+                url,
+                params=params
+            )
+
+            response.raise_for_status()
+
+            return response.json()
+
+        except httpx.HTTPStatusError as e:
+
+            if e.response.status_code != 429 or attempt == 2:
+                raise
+
+            retry_after = e.response.headers.get("Retry-After")
+
+            try:
+                wait_time = float(retry_after)
+            except (TypeError, ValueError):
+                wait_time = 2 ** (attempt + 1)
+
+            wait_time = max(1, min(wait_time, 30))
+
+            print(
+                f"Weather API rate limited. Retrying in {wait_time} seconds.",
+                flush=True
+            )
+
+            await asyncio.sleep(wait_time)
+
+
+# -----------------------------------------
 # WEATHER API
 # -----------------------------------------
 
@@ -250,160 +305,207 @@ async def get_weather(
             detail="Please enter a city name."
         )
 
-    try:
+    cache_key = normalize_location(search_location)
 
-        location_parts = [
-            part.strip()
-            for part in search_location.split(",")
-        ]
+    # CHECK CACHE FIRST
 
-        city_name = location_parts[0]
+    cached_weather = WEATHER_CACHE.get(cache_key)
 
-        requested_state = (
-            location_parts[1]
-            if len(location_parts) > 1
-            else None
-        )
+    if cached_weather:
 
-        if not city_name:
-            raise HTTPException(
-                status_code=400,
-                detail="Please enter a valid city name."
+        cache_age = time.monotonic() - cached_weather["time"]
+
+        if cache_age < WEATHER_CACHE_DURATION:
+
+            print(
+                f"Returning cached weather for {search_location}",
+                flush=True
             )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+            return cached_weather["data"]
 
-            # LOCATION SEARCH
+    # CREATE LOCK FOR LOCATION
 
-            geo_url = (
-                "https://geocoding-api.open-meteo.com/v1/search"
-            )
+    if cache_key not in WEATHER_LOCKS:
+        WEATHER_LOCKS[cache_key] = asyncio.Lock()
 
-            geo_params = {
-                "name": city_name,
-                "count": 10,
-                "language": "en",
-                "format": "json",
-                "countryCode": "IN"
-            }
+    async with WEATHER_LOCKS[cache_key]:
 
-            geo_response = await client.get(
-                geo_url,
-                params=geo_params
-            )
+        # CHECK CACHE AGAIN AFTER WAITING
 
-            geo_response.raise_for_status()
+        cached_weather = WEATHER_CACHE.get(cache_key)
 
-            geo_data = geo_response.json()
+        if cached_weather:
 
-            locations = geo_data.get("results", [])
+            cache_age = time.monotonic() - cached_weather["time"]
 
-            indian_locations = [
-                location
-                for location in locations
-                if location.get("country_code") == "IN"
+            if cache_age < WEATHER_CACHE_DURATION:
+                return cached_weather["data"]
+
+        try:
+
+            location_parts = [
+                part.strip()
+                for part in search_location.split(",")
             ]
 
-            if not indian_locations:
+            city_name = location_parts[0]
+
+            requested_state = (
+                location_parts[1]
+                if len(location_parts) > 1
+                else None
+            )
+
+            if not city_name:
+
                 raise HTTPException(
-                    status_code=404,
-                    detail="City not found. Please enter a valid Indian city."
+                    status_code=400,
+                    detail="Please enter a valid city name."
                 )
 
-            # FIND EXACT CITY MATCH
+            async with WEATHER_REQUEST_SEMAPHORE:
 
-            exact_matches = [
-                location
-                for location in indian_locations
-                if normalize_location(location.get("name", ""))
-                == normalize_location(city_name)
-            ]
+                async with httpx.AsyncClient(timeout=30.0) as client:
 
-            if requested_state:
+                    # LOCATION SEARCH
 
-                state_matches = [
-                    location
-                    for location in exact_matches
-                    if normalize_location(location.get("admin1", ""))
-                    == normalize_location(requested_state)
-                ]
-
-                if state_matches:
-                    exact_matches = state_matches
-
-                else:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="City and state combination not found. Please check your location."
+                    geo_url = (
+                        "https://geocoding-api.open-meteo.com/v1/search"
                     )
 
-            if not exact_matches:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Exact city match not found. Please check the city name."
-                )
+                    geo_params = {
+                        "name": city_name,
+                        "count": 10,
+                        "language": "en",
+                        "format": "json",
+                        "countryCode": "IN"
+                    }
 
-            # SELECT MOST POPULATED MATCH
+                    geo_data = await get_weather_response(
+                        client,
+                        geo_url,
+                        geo_params
+                    )
 
-            selected_location = max(
-                exact_matches,
-                key=lambda location: location.get("population") or 0
-            )
+                    locations = geo_data.get("results", [])
 
-            latitude = selected_location["latitude"]
-            longitude = selected_location["longitude"]
+                    indian_locations = [
+                        location
+                        for location in locations
+                        if location.get("country_code") == "IN"
+                    ]
 
-            # WEATHER SEARCH
+                    if not indian_locations:
 
-            weather_url = (
-                "https://api.open-meteo.com/v1/forecast"
-            )
+                        raise HTTPException(
+                            status_code=404,
+                            detail="City not found. Please enter a valid Indian city."
+                        )
 
-            weather_params = {
-                "latitude": latitude,
-                "longitude": longitude,
-                "current": (
-                    "temperature_2m,"
-                    "relative_humidity_2m,"
-                    "precipitation"
-                ),
-                "daily": (
-                    "temperature_2m_max,"
-                    "temperature_2m_min,"
-                    "precipitation_sum,"
-                    "et0_fao_evapotranspiration"
-                ),
-                "forecast_days": 7,
-                "timezone": "auto"
-            }
+                    # FIND EXACT CITY MATCH
 
-            weather_response = await client.get(
-                weather_url,
-                params=weather_params
-            )
+                    exact_matches = [
+                        location
+                        for location in indian_locations
+                        if normalize_location(location.get("name", ""))
+                        == normalize_location(city_name)
+                    ]
 
-            weather_response.raise_for_status()
+                    if requested_state:
 
-            weather_data = weather_response.json()
+                        state_matches = [
+                            location
+                            for location in exact_matches
+                            if normalize_location(location.get("admin1", ""))
+                            == normalize_location(requested_state)
+                        ]
+
+                        if state_matches:
+                            exact_matches = state_matches
+
+                        else:
+
+                            raise HTTPException(
+                                status_code=404,
+                                detail="City and state combination not found. Please check your location."
+                            )
+
+                    if not exact_matches:
+
+                        raise HTTPException(
+                            status_code=404,
+                            detail="Exact city match not found. Please check the city name."
+                        )
+
+                    # SELECT MOST POPULATED MATCH
+
+                    selected_location = max(
+                        exact_matches,
+                        key=lambda location: location.get("population") or 0
+                    )
+
+                    latitude = selected_location["latitude"]
+
+                    longitude = selected_location["longitude"]
+
+                    # WEATHER SEARCH
+
+                    weather_url = (
+                        "https://api.open-meteo.com/v1/forecast"
+                    )
+
+                    weather_params = {
+                        "latitude": latitude,
+                        "longitude": longitude,
+                        "current": (
+                            "temperature_2m,"
+                            "relative_humidity_2m,"
+                            "precipitation"
+                        ),
+                        "daily": (
+                            "temperature_2m_max,"
+                            "temperature_2m_min,"
+                            "precipitation_sum,"
+                            "et0_fao_evapotranspiration"
+                        ),
+                        "forecast_days": 7,
+                        "timezone": "auto"
+                    }
+
+                    weather_data = await get_weather_response(
+                        client,
+                        weather_url,
+                        weather_params
+                    )
 
             current = weather_data.get("current", {})
+
             daily = weather_data.get("daily", {})
 
             if not current or not daily:
+
                 raise HTTPException(
                     status_code=502,
                     detail="Weather information is currently unavailable."
                 )
 
-            city = selected_location.get("name")
+            city_name = selected_location.get("name")
+
             state = selected_location.get("admin1")
+
             country = selected_location.get("country")
 
             temperature = current.get("temperature_2m")
+
             humidity = current.get("relative_humidity_2m")
+
             precipitation = current.get("precipitation")
 
+            # FORECAST DATA
+
             forecast = {
+
                 "dates": daily.get("time", []),
 
                 "max_temperature": daily.get(
@@ -423,10 +525,13 @@ async def get_weather(
                 )
             }
 
-            return {
+            # FINAL WEATHER RESPONSE
+
+            result = {
+
                 "success": True,
 
-                "city": city,
+                "city": city_name,
                 "state": state,
                 "country": country,
 
@@ -435,7 +540,7 @@ async def get_weather(
                 "current_precipitation": precipitation,
 
                 "location": {
-                    "city": city,
+                    "city": city_name,
                     "state": state,
                     "country": country
                 },
@@ -450,32 +555,69 @@ async def get_weather(
                 "forecast": forecast
             }
 
-    except HTTPException:
-        raise
+            # SAVE WEATHER DATA IN CACHE
 
-    except httpx.HTTPError as e:
-        print(
-            "WEATHER API CONNECTION ERROR:",
-            repr(e),
-            flush=True
-        )
+            WEATHER_CACHE[cache_key] = {
+                "time": time.monotonic(),
+                "data": result
+            }
 
-        raise HTTPException(
-            status_code=503,
-            detail=f"Weather connection error: {repr(e)}"
-        )
+            print(
+                f"Weather data cached for {search_location}",
+                flush=True
+            )
 
-    except Exception as e:
-        print(
-            "WEATHER API ERROR:",
-            repr(e),
-            flush=True
-        )
+            return result
 
-        raise HTTPException(
-            status_code=500,
-            detail=f"Weather service error: {str(e)}"
-        )
+        except HTTPException:
+
+            raise
+
+        except httpx.HTTPStatusError as e:
+
+            print(
+                "WEATHER HTTP ERROR:",
+                repr(e),
+                flush=True
+            )
+
+            if e.response.status_code == 429:
+
+                raise HTTPException(
+                    status_code=503,
+                    detail="Weather service is busy. Please try again in a few minutes."
+                )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Weather service is temporarily unavailable."
+            )
+
+        except httpx.HTTPError as e:
+
+            print(
+                "WEATHER CONNECTION ERROR:",
+                repr(e),
+                flush=True
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to connect to the weather service. Please try again."
+            )
+
+        except Exception as e:
+
+            print(
+                "WEATHER API ERROR:",
+                repr(e),
+                flush=True
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail="Something went wrong while retrieving weather information."
+            )
 
 
 # -----------------------------------------
@@ -525,12 +667,19 @@ def dashboard_summary():
         avg_data = cursor.fetchone()
 
         soil_averages = {
+
             "nitrogen": safe_average(avg_data["avg_nitrogen"]),
+
             "phosphorus": safe_average(avg_data["avg_phosphorus"]),
+
             "potassium": safe_average(avg_data["avg_potassium"]),
+
             "ph": safe_average(avg_data["avg_ph"]),
+
             "temperature": safe_average(avg_data["avg_temperature"]),
+
             "humidity": safe_average(avg_data["avg_humidity"]),
+
             "rainfall": safe_average(avg_data["avg_rainfall"])
         }
 
@@ -548,8 +697,11 @@ def dashboard_summary():
         crop_distribution = cursor.fetchall()
 
         return {
+
             "success": True,
+
             "total_predictions": total_predictions,
+
             "average_values": soil_averages,
 
             "crop_distribution": [
@@ -627,12 +779,15 @@ def recent_predictions(
         for record in records:
 
             if isinstance(record.get("created_at"), datetime):
+
                 record["created_at"] = (
                     record["created_at"].isoformat()
                 )
 
         return {
+
             "success": True,
+
             "records": records
         }
 
