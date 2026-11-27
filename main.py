@@ -5,10 +5,12 @@ import httpx
 import mysql.connector
 import asyncio
 import time
+import math
 
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, date
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -28,7 +30,7 @@ STATIC_DIR = BASE_DIR / "static"
 app = FastAPI(
     title="CropMitra",
     description="AI-Based Crop Recommendation and Weather Information System",
-    version="2.1"
+    version="2.2"
 )
 
 if STATIC_DIR.is_dir():
@@ -65,15 +67,136 @@ class CropInput(BaseModel):
 # -----------------------------------------
 
 def normalize_location(value):
+
     value = unicodedata.normalize("NFKD", str(value))
+
     return value.strip().casefold()
 
 
 def safe_average(value):
+
     if value is None:
         return None
 
     return round(float(value), 2)
+
+
+# -----------------------------------------
+# HARGREAVES-SAMANI ET0 CALCULATION
+# -----------------------------------------
+
+def calculate_extraterrestrial_radiation(latitude, target_date):
+
+    latitude_rad = math.radians(latitude)
+
+    day_number = target_date.timetuple().tm_yday
+
+    solar_constant = 0.0820
+
+    inverse_relative_distance = (
+        1 + 0.033 * math.cos(
+            (2 * math.pi / 365) * day_number
+        )
+    )
+
+    solar_declination = (
+        0.409 * math.sin(
+            (2 * math.pi / 365) * day_number - 1.39
+        )
+    )
+
+    sunset_angle_value = (
+        -math.tan(latitude_rad)
+        * math.tan(solar_declination)
+    )
+
+    sunset_angle_value = max(
+        -1,
+        min(1, sunset_angle_value)
+    )
+
+    sunset_hour_angle = math.acos(
+        sunset_angle_value
+    )
+
+    radiation = (
+        (24 * 60 / math.pi)
+        * solar_constant
+        * inverse_relative_distance
+        * (
+            sunset_hour_angle
+            * math.sin(latitude_rad)
+            * math.sin(solar_declination)
+            +
+            math.cos(latitude_rad)
+            * math.cos(solar_declination)
+            * math.sin(sunset_hour_angle)
+        )
+    )
+
+    return radiation
+
+
+def calculate_hargreaves_et0(
+    max_temperature,
+    min_temperature,
+    mean_temperature,
+    latitude,
+    target_date
+):
+
+    try:
+
+        if any(
+            value is None
+            for value in [
+                max_temperature,
+                min_temperature,
+                mean_temperature,
+                latitude
+            ]
+        ):
+            return None
+
+        tmax = float(max_temperature)
+        tmin = float(min_temperature)
+        tmean = float(mean_temperature)
+        latitude = float(latitude)
+
+        if not all(
+            math.isfinite(value)
+            for value in [tmax, tmin, tmean, latitude]
+        ):
+            return None
+
+        if tmax < tmin:
+            return None
+
+        if tmax == tmin:
+            return 0.0
+
+        if not -90 <= latitude <= 90:
+            return None
+
+        radiation_mj = calculate_extraterrestrial_radiation(
+            latitude,
+            target_date
+        )
+
+        radiation_mm = radiation_mj / 2.45
+
+        et0 = (
+            0.0023
+            * (tmean + 17.8)
+            * math.sqrt(tmax - tmin)
+            * radiation_mm
+        )
+
+        return round(max(0.0, et0), 2)
+
+    except (ValueError, TypeError, OverflowError):
+
+        return None
 
 
 # -----------------------------------------
@@ -82,7 +205,7 @@ def safe_average(value):
 
 WEATHER_CACHE = {}
 
-WEATHER_CACHE_DURATION = 900  # 15 minutes
+WEATHER_CACHE_DURATION = 900
 
 WEATHER_LOCKS = {}
 
@@ -95,6 +218,7 @@ WEATHER_REQUEST_SEMAPHORE = asyncio.Semaphore(1)
 
 @app.get("/", include_in_schema=False)
 def home():
+
     return FileResponse(BASE_DIR / "index.html")
 
 
@@ -104,6 +228,7 @@ def home():
 
 @app.get("/prediction", include_in_schema=False)
 def prediction_page():
+
     return FileResponse(BASE_DIR / "prediction.html")
 
 
@@ -113,6 +238,7 @@ def prediction_page():
 
 @app.get("/dashboard", include_in_schema=False)
 def dashboard_page():
+
     return FileResponse(BASE_DIR / "dashboard.html")
 
 
@@ -122,10 +248,12 @@ def dashboard_page():
 
 @app.get("/health", include_in_schema=False)
 def health():
+
     return {
         "status": "Backend is running",
         "model": "Crop prediction model loaded",
-        "weather": "Weather API available",
+        "weather": "Visual Crossing Weather API",
+        "et0_calculation": "Hargreaves-Samani method",
         "database": "MySQL integration enabled"
     }
 
@@ -137,9 +265,8 @@ def health():
 @app.post("/predict")
 def predict_crop(data: CropInput):
 
-    # MACHINE LEARNING PREDICTION
-
     try:
+
         input_data = pd.DataFrame([{
             "N": data.N,
             "P": data.P,
@@ -155,6 +282,7 @@ def predict_crop(data: CropInput):
         predicted_crop = str(prediction[0])
 
     except Exception as e:
+
         print("PREDICTION ERROR:", repr(e), flush=True)
 
         raise HTTPException(
@@ -162,12 +290,11 @@ def predict_crop(data: CropInput):
             detail=f"Crop prediction failed: {str(e)}"
         )
 
-    # DATABASE STORAGE
-
     connection = None
     cursor = None
 
     try:
+
         connection = get_connection()
 
         if connection is None:
@@ -247,44 +374,33 @@ def predict_crop(data: CropInput):
 
 
 # -----------------------------------------
-# WEATHER REQUEST WITH RETRY
+# VISUAL CROSSING WEATHER REQUEST
 # -----------------------------------------
 
-async def get_weather_response(client, url, params):
+async def get_visual_crossing_weather(client, location):
 
-    for attempt in range(3):
+    encoded_location = quote(location, safe=",")
 
-        try:
+    weather_url = (
+        "https://weather.visualcrossing.com/"
+        "VisualCrossingWebServices/rest/services/timeline/"
+        f"{encoded_location}"
+    )
 
-            response = await client.get(
-                url,
-                params=params
-            )
+    params = {
+        "unitGroup": "metric",
+        "include": "current,days",
+        "source": "llms"
+    }
 
-            response.raise_for_status()
+    response = await client.get(
+        weather_url,
+        params=params
+    )
 
-            return response.json()
+    response.raise_for_status()
 
-        except httpx.HTTPStatusError as e:
-
-            if e.response.status_code != 429 or attempt == 2:
-                raise
-
-            retry_after = e.response.headers.get("Retry-After")
-
-            try:
-                wait_time = float(retry_after)
-            except (TypeError, ValueError):
-                wait_time = 2 ** (attempt + 1)
-
-            wait_time = max(1, min(wait_time, 30))
-
-            print(
-                f"Weather API rate limited. Retrying in {wait_time} seconds.",
-                flush=True
-            )
-
-            await asyncio.sleep(wait_time)
+    return response.json()
 
 
 # -----------------------------------------
@@ -300,6 +416,7 @@ async def get_weather(
     search_location = place or city
 
     if not search_location:
+
         raise HTTPException(
             status_code=400,
             detail="Please enter a city name."
@@ -327,11 +444,12 @@ async def get_weather(
     # CREATE LOCK FOR LOCATION
 
     if cache_key not in WEATHER_LOCKS:
+
         WEATHER_LOCKS[cache_key] = asyncio.Lock()
 
     async with WEATHER_LOCKS[cache_key]:
 
-        # CHECK CACHE AGAIN AFTER WAITING
+        # CHECK CACHE AGAIN
 
         cached_weather = WEATHER_CACHE.get(cache_key)
 
@@ -340,6 +458,7 @@ async def get_weather(
             cache_age = time.monotonic() - cached_weather["time"]
 
             if cache_age < WEATHER_CACHE_DURATION:
+
                 return cached_weather["data"]
 
         try:
@@ -351,12 +470,6 @@ async def get_weather(
 
             city_name = location_parts[0]
 
-            requested_state = (
-                location_parts[1]
-                if len(location_parts) > 1
-                else None
-            )
-
             if not city_name:
 
                 raise HTTPException(
@@ -364,165 +477,171 @@ async def get_weather(
                     detail="Please enter a valid city name."
                 )
 
+            # ADD INDIA WHEN COUNTRY IS NOT PROVIDED
+
+            if not any(
+                part.casefold() == "india"
+                for part in location_parts
+            ):
+
+                visual_location = (
+                    search_location + ", India"
+                )
+
+            else:
+
+                visual_location = search_location
+
             async with WEATHER_REQUEST_SEMAPHORE:
 
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(
+                    timeout=45.0,
+                    follow_redirects=True
+                ) as client:
 
-                    # LOCATION SEARCH
-
-                    geo_url = (
-                        "https://geocoding-api.open-meteo.com/v1/search"
-                    )
-
-                    geo_params = {
-                        "name": city_name,
-                        "count": 10,
-                        "language": "en",
-                        "format": "json",
-                        "countryCode": "IN"
-                    }
-
-                    geo_data = await get_weather_response(
+                    weather_data = await get_visual_crossing_weather(
                         client,
-                        geo_url,
-                        geo_params
+                        visual_location
                     )
 
-                    locations = geo_data.get("results", [])
+            # EXTRACT CURRENT WEATHER
 
-                    indian_locations = [
-                        location
-                        for location in locations
-                        if location.get("country_code") == "IN"
-                    ]
+            current = weather_data.get(
+                "currentConditions", {}
+            )
 
-                    if not indian_locations:
+            days = weather_data.get(
+                "days", []
+            )
 
-                        raise HTTPException(
-                            status_code=404,
-                            detail="City not found. Please enter a valid Indian city."
-                        )
-
-                    # FIND EXACT CITY MATCH
-
-                    exact_matches = [
-                        location
-                        for location in indian_locations
-                        if normalize_location(location.get("name", ""))
-                        == normalize_location(city_name)
-                    ]
-
-                    if requested_state:
-
-                        state_matches = [
-                            location
-                            for location in exact_matches
-                            if normalize_location(location.get("admin1", ""))
-                            == normalize_location(requested_state)
-                        ]
-
-                        if state_matches:
-                            exact_matches = state_matches
-
-                        else:
-
-                            raise HTTPException(
-                                status_code=404,
-                                detail="City and state combination not found. Please check your location."
-                            )
-
-                    if not exact_matches:
-
-                        raise HTTPException(
-                            status_code=404,
-                            detail="Exact city match not found. Please check the city name."
-                        )
-
-                    # SELECT MOST POPULATED MATCH
-
-                    selected_location = max(
-                        exact_matches,
-                        key=lambda location: location.get("population") or 0
-                    )
-
-                    latitude = selected_location["latitude"]
-
-                    longitude = selected_location["longitude"]
-
-                    # WEATHER SEARCH
-
-                    weather_url = (
-                        "https://api.open-meteo.com/v1/forecast"
-                    )
-
-                    weather_params = {
-                        "latitude": latitude,
-                        "longitude": longitude,
-                        "current": (
-                            "temperature_2m,"
-                            "relative_humidity_2m,"
-                            "precipitation"
-                        ),
-                        "daily": (
-                            "temperature_2m_max,"
-                            "temperature_2m_min,"
-                            "precipitation_sum,"
-                            "et0_fao_evapotranspiration"
-                        ),
-                        "forecast_days": 7,
-                        "timezone": "auto"
-                    }
-
-                    weather_data = await get_weather_response(
-                        client,
-                        weather_url,
-                        weather_params
-                    )
-
-            current = weather_data.get("current", {})
-
-            daily = weather_data.get("daily", {})
-
-            if not current or not daily:
+            if not current or not days:
 
                 raise HTTPException(
                     status_code=502,
                     detail="Weather information is currently unavailable."
                 )
 
-            city_name = selected_location.get("name")
+            # LOCATION INFORMATION
 
-            state = selected_location.get("admin1")
+            resolved_address = weather_data.get(
+                "resolvedAddress",
+                visual_location
+            )
 
-            country = selected_location.get("country")
+            address_parts = [
+                part.strip()
+                for part in resolved_address.split(",")
+            ]
 
-            temperature = current.get("temperature_2m")
+            resolved_city = address_parts[0]
 
-            humidity = current.get("relative_humidity_2m")
+            state = (
+                address_parts[1]
+                if len(address_parts) > 2
+                else None
+            )
 
-            precipitation = current.get("precipitation")
+            country = address_parts[-1]
+
+            # GET LOCATION LATITUDE
+
+            latitude = weather_data.get("latitude")
+
+            # CURRENT WEATHER VALUES
+
+            temperature = current.get("temp")
+
+            humidity = current.get("humidity")
+
+            precipitation = current.get("precip")
 
             # FORECAST DATA
 
+            forecast_days = days[:7]
+
+            dates = []
+
+            max_temperature = []
+
+            min_temperature = []
+
+            rainfall = []
+
+            et0 = []
+
+            for day in forecast_days:
+
+                day_date = day.get("datetime")
+
+                tmax = day.get("tempmax")
+
+                tmin = day.get("tempmin")
+
+                tmean = day.get("temp")
+
+                dates.append(day_date)
+
+                max_temperature.append(tmax)
+
+                min_temperature.append(tmin)
+
+                rainfall.append(
+                    day.get("precip")
+                )
+
+                # USE PROVIDER ET0 IF AVAILABLE
+
+                provider_et0 = day.get("et0")
+
+                if provider_et0 is not None:
+
+                    daily_et0 = round(
+                        float(provider_et0),
+                        2
+                    )
+
+                else:
+
+                    # CALCULATE ET0 USING HARGREAVES-SAMANI
+
+                    try:
+
+                        parsed_date = datetime.strptime(
+                            day_date,
+                            "%Y-%m-%d"
+                        ).date()
+
+                    except (ValueError, TypeError):
+
+                        parsed_date = None
+
+                    if parsed_date and latitude is not None:
+
+                        daily_et0 = calculate_hargreaves_et0(
+                            max_temperature=tmax,
+                            min_temperature=tmin,
+                            mean_temperature=tmean,
+                            latitude=latitude,
+                            target_date=parsed_date
+                        )
+
+                    else:
+
+                        daily_et0 = None
+
+                et0.append(daily_et0)
+
             forecast = {
 
-                "dates": daily.get("time", []),
+                "dates": dates,
 
-                "max_temperature": daily.get(
-                    "temperature_2m_max", []
-                ),
+                "max_temperature": max_temperature,
 
-                "min_temperature": daily.get(
-                    "temperature_2m_min", []
-                ),
+                "min_temperature": min_temperature,
 
-                "rainfall": daily.get(
-                    "precipitation_sum", []
-                ),
+                "rainfall": rainfall,
 
-                "et0": daily.get(
-                    "et0_fao_evapotranspiration", []
-                )
+                "et0": et0
             }
 
             # FINAL WEATHER RESPONSE
@@ -531,25 +650,43 @@ async def get_weather(
 
                 "success": True,
 
-                "city": city_name,
+                "city": resolved_city,
+
                 "state": state,
+
                 "country": country,
 
                 "temperature": temperature,
+
                 "humidity": humidity,
+
                 "current_precipitation": precipitation,
 
                 "location": {
-                    "city": city_name,
+
+                    "city": resolved_city,
+
                     "state": state,
+
                     "country": country
                 },
 
                 "current_weather": {
+
                     "temperature": temperature,
+
                     "humidity": humidity,
+
                     "precipitation": precipitation,
-                    "date": current.get("time")
+
+                    "date": (
+                        current.get("datetime")
+                        or days[0].get("datetime")
+                    ),
+
+                    "conditions": current.get("conditions"),
+
+                    "icon": current.get("icon")
                 },
 
                 "forecast": forecast
@@ -558,12 +695,14 @@ async def get_weather(
             # SAVE WEATHER DATA IN CACHE
 
             WEATHER_CACHE[cache_key] = {
+
                 "time": time.monotonic(),
+
                 "data": result
             }
 
             print(
-                f"Weather data cached for {search_location}",
+                f"Visual Crossing weather cached for {search_location}",
                 flush=True
             )
 
@@ -576,17 +715,10 @@ async def get_weather(
         except httpx.HTTPStatusError as e:
 
             print(
-                "WEATHER HTTP ERROR:",
+                "VISUAL CROSSING HTTP ERROR:",
                 repr(e),
                 flush=True
             )
-
-            if e.response.status_code == 429:
-
-                raise HTTPException(
-                    status_code=503,
-                    detail="Weather service is busy. Please try again in a few minutes."
-                )
 
             raise HTTPException(
                 status_code=503,
@@ -596,7 +728,7 @@ async def get_weather(
         except httpx.HTTPError as e:
 
             print(
-                "WEATHER CONNECTION ERROR:",
+                "VISUAL CROSSING CONNECTION ERROR:",
                 repr(e),
                 flush=True
             )
@@ -639,8 +771,6 @@ def dashboard_summary():
 
         cursor = connection.cursor(dictionary=True)
 
-        # TOTAL PREDICTIONS
-
         cursor.execute("""
             SELECT COUNT(*) AS total_predictions
             FROM predictions
@@ -649,8 +779,6 @@ def dashboard_summary():
         total_result = cursor.fetchone()
 
         total_predictions = total_result["total_predictions"]
-
-        # AVERAGE VALUES
 
         cursor.execute("""
             SELECT
@@ -682,8 +810,6 @@ def dashboard_summary():
 
             "rainfall": safe_average(avg_data["avg_rainfall"])
         }
-
-        # CROP DISTRIBUTION
 
         cursor.execute("""
             SELECT
