@@ -1,3 +1,4 @@
+
 import unicodedata
 import joblib
 import pandas as pd
@@ -122,6 +123,8 @@ def health():
 @app.post("/predict")
 def predict_crop(data: CropInput):
 
+    # MACHINE LEARNING PREDICTION
+
     try:
         input_data = pd.DataFrame([{
             "N": data.N,
@@ -138,16 +141,24 @@ def predict_crop(data: CropInput):
         predicted_crop = str(prediction[0])
 
     except Exception as e:
+        print("PREDICTION ERROR:", repr(e), flush=True)
+
         raise HTTPException(
             status_code=500,
             detail=f"Crop prediction failed: {str(e)}"
         )
+
+    # DATABASE STORAGE
 
     connection = None
     cursor = None
 
     try:
         connection = get_connection()
+
+        if connection is None:
+            raise RuntimeError("Database connection returned None.")
+
         cursor = connection.cursor()
 
         query = """
@@ -188,14 +199,28 @@ def predict_crop(data: CropInput):
             "record_id": record_id
         }
 
-    except mysql.connector.Error:
+    except mysql.connector.Error as e:
+
+        print("DATABASE ERROR:", repr(e), flush=True)
 
         if connection and connection.is_connected():
             connection.rollback()
 
         raise HTTPException(
             status_code=503,
-            detail="Crop prediction was generated, but database storage failed. Please try again."
+            detail=f"Database error: {str(e)}"
+        )
+
+    except Exception as e:
+
+        print("DATABASE STORAGE ERROR:", repr(e), flush=True)
+
+        if connection and connection.is_connected():
+            connection.rollback()
+
+        raise HTTPException(
+            status_code=503,
+            detail=f"Database storage failed: {str(e)}"
         )
 
     finally:
@@ -429,7 +454,7 @@ async def get_weather(
         raise
 
     except httpx.HTTPError as e:
-        print("WEATHER API CONNECTION ERROR:", repr(e))
+        print("WEATHER API CONNECTION ERROR:", repr(e), flush=True)
 
         raise HTTPException(
             status_code=503,
@@ -437,7 +462,7 @@ async def get_weather(
         )
 
     except Exception as e:
-        print("WEATHER API ERROR:", repr(e))
+        print("WEATHER API ERROR:", repr(e), flush=True)
 
         raise HTTPException(
             status_code=500,
@@ -458,6 +483,9 @@ def dashboard_summary():
     try:
 
         connection = get_connection()
+
+        if connection is None:
+            raise RuntimeError("Database connection returned None.")
 
         cursor = connection.cursor(dictionary=True)
 
@@ -525,10 +553,13 @@ def dashboard_summary():
             ]
         }
 
-    except mysql.connector.Error:
+    except Exception as e:
+
+        print("DASHBOARD SUMMARY DATABASE ERROR:", repr(e), flush=True)
+
         raise HTTPException(
             status_code=503,
-            detail="Unable to retrieve dashboard information."
+            detail=f"Unable to retrieve dashboard information: {str(e)}"
         )
 
     finally:
@@ -555,6 +586,9 @@ def recent_predictions(
     try:
 
         connection = get_connection()
+
+        if connection is None:
+            raise RuntimeError("Database connection returned None.")
 
         cursor = connection.cursor(dictionary=True)
 
@@ -590,10 +624,13 @@ def recent_predictions(
             "records": records
         }
 
-    except mysql.connector.Error:
+    except Exception as e:
+
+        print("RECENT PREDICTIONS DATABASE ERROR:", repr(e), flush=True)
+
         raise HTTPException(
             status_code=503,
-            detail="Unable to retrieve recent prediction records."
+            detail=f"Unable to retrieve recent prediction records: {str(e)}"
         )
 
     finally:
