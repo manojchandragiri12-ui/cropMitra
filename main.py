@@ -450,7 +450,7 @@ async def get_weather(
                 "forecast": forecast
             }
 
-    except HTTPException:
+        except HTTPException:
         raise
 
     except httpx.HTTPError as e:
@@ -458,7 +458,7 @@ async def get_weather(
 
         raise HTTPException(
             status_code=503,
-            detail="Unable to connect to the weather service. Please try again."
+            detail=f"Weather connection error: {repr(e)}"
         )
 
     except Exception as e:
